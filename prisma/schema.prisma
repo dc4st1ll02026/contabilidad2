@@ -1,0 +1,168 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:/home/z/my-project/db/custom.db"
+}
+
+// ==================== ENUMS ====================
+
+enum UserRole {
+  ADMINISTRADOR  // Administrador del sistema (todos los permisos)
+  ADMINEMPRESA   // Administrador de empresa (todos los permisos dentro de una empresa)
+  CONTADOR       // Contador (asociado a una o más empresas)
+}
+
+enum AccountType {
+  ACTIVO              // 100 - Activos
+  PASIVO              // 200 - Pasivos
+  PATRIMONIO          // 300 - Patrimonio
+  CUENTAS_REGULADORAS // 400 - Cuentas reguladoras
+  CUENTAS_ORDEN       // 500 - Cuentas de orden
+  CUENTAS_COSTO       // 600 - Costos
+  CUENTAS_GASTO       // 700 - Gastos
+  CUENTAS_INGRESO     // 800 - Ingresos
+  OTRAS_RESULTADOS    // 900 - Otros resultados
+}
+
+enum AccountLevel {
+  LEVEL_1  // Cuentas de mayor (100, 200, etc.)
+  LEVEL_2  // Subgrupos principales
+  LEVEL_3  // Subgrupos intermedios
+  LEVEL_4  // Cuentas de detalle (hojas)
+}
+
+enum BalanceType {
+  DEUDOR  // Saldo deudor
+  ACREEDOR // Saldo acreedor
+}
+
+enum AccountStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+// ==================== MODELOS ====================
+
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String   // Hashed
+  firstName String
+  lastName  String
+  role      UserRole @default(CONTADOR)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  companies CompanyMember[]
+
+  @@map("users")
+}
+
+model Company {
+  id        Int      @id @default(autoincrement())
+  ruc       String   @unique
+  name      String
+  legalName String
+  address   String?
+  phone     String?
+  email     String?
+  currency  String   @default("PEN")
+  isActive  Boolean  @default(true)
+  closed    Boolean  @default(true) // Indica si la gestión está cerrada
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relaciones
+  members   CompanyMember[]
+  accounts  ChartOfAccounts[]
+
+  @@map("companies")
+}
+
+// Relación muchos a muchos: Usuarios <-> Empresas
+model CompanyMember {
+  id        Int      @id @default(autoincrement())
+  userId    Int
+  companyId Int
+  role      UserRole @default(CONTADOR)
+  joinedAt  DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company Company @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, companyId])
+  @@map("company_members")
+}
+
+// ==================== PLAN DE CUENTAS ====================
+
+model ChartOfAccounts {
+  id              Int          @id @default(autoincrement())
+
+  // Campos de la empresa
+  companyId       Int
+  company         Company      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  // Código jerárquico
+  codeLevel1      Int
+  codeLevel2      Int          @default(0)
+  codeLevel3      Int          @default(0)
+  codeLevel4      Int          @default(0)
+  fullCode        String       // Formato: "100-10-01-001"
+  displayCode     String       // Formato: "100.10.1.1"
+
+  // Información de la cuenta
+  name            String
+  description     String?
+
+  // Clasificación
+  accountType     AccountType
+  accountLevel    AccountLevel
+  balanceType     BalanceType  // Tipo de saldo natural
+  status          AccountStatus @default(ACTIVE)
+
+  // Estructura jerárquica
+  parentId        Int?         // Cuenta padre (si existe)
+  parent          ChartOfAccounts? @relation("AccountHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children        ChartOfAccounts[] @relation("AccountHierarchy")
+  level           Int          // Nivel calculado (1-4)
+  path            String       // Ruta del árbol: "/100/100.10/100.10.1/100.10.1.1"
+
+  // Configuración contable
+  isDetail        Boolean      @default(false) // Si es cuenta de detalle (hoja)
+  isAdjustment    Boolean      @default(false) // Si es cuenta de ajuste
+  allowsManualEntry Boolean    @default(true)  // Si permite asientos manuales
+
+  // Saldos acumulados de la gestión actual
+  currentDebit    Float        @default(0)
+  currentCredit   Float        @default(0)
+  currentBalance  Float        @default(0)
+
+  // Metadatos
+  externalCode    String?      // Código externo (para integraciones)
+  notes           String?
+
+  // Auditoría
+  isActive        Boolean      @default(true)
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  createdBy       Int?
+  updatedBy       Int?
+
+  @@unique([companyId, fullCode])
+  @@unique([companyId, displayCode])
+  @@index([companyId])
+  @@index([parentId])
+  @@index([accountType])
+  @@index([status])
+  @@map("chart_of_accounts")
+}
